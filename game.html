@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gravity Flip — a tiny game built from one prompt</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; background: #0b0b1a; height: 100%; overflow: hidden; }
+  #game { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="540"></canvas>
+<script>
+"use strict";
+// Gravity Flip: a robot auto-runs; SPACE / click / tap flips gravity.
+// Floor and ceiling both carry spikes. One button, one rule: don't touch a spike.
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const W = 960, H = 540;
+const FLOOR = H - 56, CEIL = 56;
+const AUTO = new URLSearchParams(location.search).get('auto') === '1';
+
+const player = { x: 170, y: FLOOR - 26, w: 44, h: 52, vy: 0, onFloor: true, rot: 0, bob: 0 };
+let spikes = [];
+let stars = [];
+let score = 0, best = 0, speed = 300, spawnIn = 0, dead = false, t = 0, flips = 0;
+
+for (let i = 0; i < 90; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.8 + 0.4, tw: Math.random() * 6.28 });
+}
+
+function reset() {
+  spikes = [];
+  score = 0; speed = 300; spawnIn = 0.6; dead = false; t = 0; flips = 0;
+  player.y = FLOOR - 26; player.vy = 0; player.onFloor = true; player.rot = 0;
+}
+
+function spawnSpike() {
+  // A spike sits on the floor or hangs from the ceiling, never both at once.
+  const onFloor = Math.random() < 0.5;
+  const w = 26 + Math.random() * 22;
+  spikes.push({ x: W + 40, w: w, h: 34 + Math.random() * 18, onFloor: onFloor });
+}
+
+function flip() {
+  if (dead) return;
+  player.onFloor = !player.onFloor;
+  flips++;
+}
+
+function nearestSpikeAhead() {
+  let bestS = null;
+  for (const s of spikes) {
+    if (s.x + s.w > player.x - 10 && (bestS === null || s.x < bestS.x)) bestS = s;
+  }
+  return bestS;
+}
+
+function autopilot() {
+  // Flip when a spike on our surface is close and the other surface is clear.
+  const s = nearestSpikeAhead();
+  if (!s) return;
+  const gap = s.x - (player.x + player.w);
+  const threat = s.onFloor === player.onFloor;
+  if (threat && gap < 200) {
+    let clear = true;
+    for (const o of spikes) {
+      if (o.onFloor !== player.onFloor && o.x > player.x - 20 && o.x < player.x + 320) { clear = false; break; }
+    }
+    if (clear) flip();
+  }
+}
+
+function update(dt) {
+  t += dt;
+  if (dead) return;
+  score += dt * speed / 28;
+  speed = Math.min(620, 300 + score * 1.6);
+  spawnIn -= dt;
+  if (spawnIn <= 0) { spawnSpike(); spawnIn = 0.55 + Math.random() * 0.75; }
+  if (AUTO) autopilot();
+
+  // Gravity pulls the robot toward its current surface.
+  const target = player.onFloor ? FLOOR - 26 : CEIL + 26;
+  const dir = target - player.y;
+  player.vy += (dir > 0 ? 1 : -1) * 5200 * dt;
+  player.vy *= 0.82;
+  player.y += player.vy * dt;
+  if ((player.onFloor && player.y > target) || (!player.onFloor && player.y < target)) {
+    player.y = target; player.vy = 0;
+  }
+  player.rot += dt * 6;
+  player.bob += dt;
+
+  for (const s of spikes) s.x -= speed * dt;
+  spikes = spikes.filter(s => s.x + s.w > -60);
+
+  // Collision: a spike overlaps the robot's box.
+  for (const s of spikes) {
+    const sy = s.onFloor ? FLOOR - s.h : CEIL;
+    if (player.x + 6 < s.x + s.w - 4 && player.x + player.w - 6 > s.x + 4 &&
+        player.y + 4 < sy + s.h - 6 && player.y + player.h - 4 > sy + 6) {
+      dead = true;
+      best = Math.max(best, Math.floor(score));
+    }
+  }
+}
+
+function drawSpike(x, y, w, h, up) {
+  ctx.fillStyle = '#ff4d6d';
+  ctx.beginPath();
+  if (up) { ctx.moveTo(x, y + h); ctx.lineTo(x + w / 2, y); ctx.lineTo(x + w, y + h); }
+  else { ctx.moveTo(x, y); ctx.lineTo(x + w / 2, y + h); ctx.lineTo(x + w, y); }
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.beginPath();
+  if (up) { ctx.moveTo(x + w * 0.32, y + h); ctx.lineTo(x + w / 2, y + 8); ctx.lineTo(x + w * 0.5, y + h); }
+  else { ctx.moveTo(x + w * 0.32, y); ctx.lineTo(x + w / 2, y + h - 8); ctx.lineTo(x + w * 0.5, y); }
+  ctx.closePath(); ctx.fill();
+}
+
+function draw() {
+  // Sky.
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#141432'); g.addColorStop(0.5, '#0b0b1a'); g.addColorStop(1, '#141432');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    ctx.globalAlpha = 0.35 + 0.35 * Math.sin(t * 2 + s.tw);
+    ctx.fillStyle = '#cdd6ff';
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+
+  // Neon rails.
+  ctx.fillStyle = '#1c1c3d'; ctx.fillRect(0, 0, W, CEIL - 6); ctx.fillRect(0, FLOOR + 6, W, H - FLOOR - 6);
+  ctx.fillStyle = '#22d3ee'; ctx.fillRect(0, CEIL - 6, W, 4); ctx.fillRect(0, FLOOR + 2, W, 4);
+  ctx.fillStyle = 'rgba(34,211,238,0.25)'; ctx.fillRect(0, CEIL - 2, W, 2); ctx.fillRect(0, FLOOR + 6, W, 2);
+
+  for (const s of spikes) {
+    if (s.onFloor) drawSpike(s.x, FLOOR - s.h, s.w, s.h, true);
+    else drawSpike(s.x, CEIL, s.w, s.h, false);
+  }
+
+  // The robot: a rounded bot with one big eye, tilted toward its gravity.
+  ctx.save();
+  ctx.translate(player.x + player.w / 2, player.y + player.h / 2);
+  ctx.rotate(player.onFloor ? 0 : Math.PI);
+  const bob = Math.sin(player.bob * 14) * 1.5;
+  ctx.translate(0, bob);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.roundRect(-22, -26, 44, 52, 10);
+  ctx.fill();
+  ctx.fillStyle = '#0b0b1a';
+  ctx.beginPath(); ctx.arc(0, -6, 11, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#22d3ee';
+  ctx.beginPath(); ctx.arc(2, -6, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0b0b1a';
+  ctx.fillRect(-14, 12, 28, 4);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(-22, 18, 10, 8); ctx.fillRect(12, 18, 10, 8);
+  ctx.restore();
+
+  // HUD.
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px "DejaVu Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(Math.floor(score) + ' m', 24, 44);
+  ctx.font = '16px "DejaVu Sans", sans-serif';
+  ctx.fillStyle = '#8b8bb3';
+  ctx.fillText('BEST ' + best + ' m   •   FLIPS ' + flips, 24, 70);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#22d3ee';
+  ctx.font = 'bold 18px "DejaVu Sans", sans-serif';
+  ctx.fillText(AUTO ? 'AUTOPILOT' : 'SPACE / TAP TO FLIP GRAVITY', W - 24, 44);
+
+  if (dead) {
+    ctx.fillStyle = 'rgba(11,11,26,0.72)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ff4d6d'; ctx.font = 'bold 64px "DejaVu Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPLAT!', W / 2, H / 2 - 10);
+    ctx.fillStyle = '#ffffff'; ctx.font = '28px "DejaVu Sans", sans-serif';
+    ctx.fillText('You ran ' + Math.floor(score) + ' m  •  press R to run again', W / 2, H / 2 + 40);
+  } else if (t < 2.2) {
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 26px "DejaVu Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPACE flips gravity — floor or ceiling, your call', W / 2, H / 2 - 60);
+  }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); flip(); }
+  if (e.code === 'KeyR' && dead) reset();
+});
+addEventListener('pointerdown', () => { if (dead) reset(); else flip(); });
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
